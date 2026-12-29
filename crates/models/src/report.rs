@@ -2,6 +2,7 @@ use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 
 use crate::approval::ApprovalSettings;
+use crate::archive::DeletedRequisition;
 use crate::period::RequisitionPeriod;
 use crate::thai::format_qty;
 
@@ -100,6 +101,8 @@ impl RequisitionRecord {
 #[serde(rename_all = "camelCase")]
 pub struct PeriodContext {
     pub conflicts: Vec<RequisitionRecord>,
+    #[serde(default)]
+    pub previously_deleted: Vec<DeletedRequisition>,
 }
 
 #[cfg(test)]

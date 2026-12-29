@@ -4,9 +4,9 @@ use std::collections::HashMap;
 use js_sys::{Object, Reflect};
 use serde_wasm_bindgen::{from_value, to_value};
 use snap_herb_models::{
-    AppSettings, ApprovalSettings, ConnectionSummary, DoctorRef, DrugItem, HerbCatalog,
-    PeriodContext, ReportMeta, ReportRow, RequisitionPeriod, RequisitionRecord, SessionUser,
-    UsageRow,
+    AppSettings, ApprovalSettings, ConnectionSummary, DeletedRequisition, DoctorRef, DrugItem,
+    HerbCatalog, PeriodContext, ReportMeta, ReportRow, RequisitionDraft, RequisitionPeriod,
+    RequisitionRecord, SessionUser, UsageRow,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
@@ -255,17 +255,57 @@ pub async fn list_requisitions() -> Result<Vec<RequisitionRecord>, ApiError> {
     call_empty("list_requisitions").await
 }
 
+pub async fn list_deleted_requisitions() -> Result<Vec<DeletedRequisition>, ApiError> {
+    call_empty("list_deleted_requisitions").await
+}
+
+pub async fn delete_requisition(id: &str, reason: &str) -> Result<DeletedRequisition, ApiError> {
+    let id = to_value(id).map_err(|_| request_build_error())?;
+    let reason = to_value(reason).map_err(|_| request_build_error())?;
+    call_many("delete_requisition", &[("id", id), ("reason", reason)]).await
+}
+
+pub async fn list_drafts() -> Result<Vec<RequisitionDraft>, ApiError> {
+    call_empty("list_drafts").await
+}
+
+pub async fn save_draft(
+    period: &RequisitionPeriod,
+    rows: &[ReportRow],
+    draft_id: Option<&str>,
+) -> Result<RequisitionDraft, ApiError> {
+    let period = to_value(period).map_err(|_| request_build_error())?;
+    let rows = to_value(rows).map_err(|_| request_build_error())?;
+    let draft_id = to_value(&draft_id).map_err(|_| request_build_error())?;
+    call_many(
+        "save_draft",
+        &[("period", period), ("rows", rows), ("draftId", draft_id)],
+    )
+    .await
+}
+
+pub async fn delete_draft(id: &str) -> Result<(), ApiError> {
+    call_one("delete_draft", "id", &id).await
+}
+
 pub async fn save_and_lock_requisition(
     period: &RequisitionPeriod,
     rows: &[ReportRow],
     report: &ReportMeta,
+    draft_id: Option<&str>,
 ) -> Result<RequisitionRecord, ApiError> {
     let period = to_value(period).map_err(|_| request_build_error())?;
     let rows = to_value(rows).map_err(|_| request_build_error())?;
     let report = to_value(report).map_err(|_| request_build_error())?;
+    let draft_id = to_value(&draft_id).map_err(|_| request_build_error())?;
     call_many(
         "save_and_lock_requisition",
-        &[("period", period), ("rows", rows), ("report", report)],
+        &[
+            ("period", period),
+            ("rows", rows),
+            ("report", report),
+            ("draftId", draft_id),
+        ],
     )
     .await
 }

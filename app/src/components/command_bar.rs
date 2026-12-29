@@ -1,74 +1,12 @@
-use std::time::Duration;
-
-use chrono::{Local, NaiveDate};
 use leptos::prelude::*;
-use snap_herb_models::ReportRow;
+use snap_herb_models::{ReportRow, format_qty, format_thai_datetime_short};
 
-use crate::api::{self, ApiErrorKind};
-use crate::components::icons::{IconCheck, IconPlus, IconPrinter, IconRefresh};
-use crate::state::{AppState, Banner, ConfirmedRequisition, latest_selectable_date};
-
-const PRINT_DELAY: Duration = Duration::from_millis(80);
-
-fn fire_print() {
-    if let Some(window) = web_sys::window() {
-        let _ = window.print();
-    }
-}
+use crate::components::date_range_picker::DateRangePicker;
+use crate::components::icons::{IconLock, IconPlus, IconPrinter, IconRefresh, IconSave, IconX};
+use crate::state::{AppState, PeriodStatus};
 
 #[component]
 pub fn CommandBar(state: AppState) -> impl IntoView {
-    let start_value = move || state.start_date.get().format("%Y-%m-%d").to_string();
-    let end_value = move || state.end_date.get().format("%Y-%m-%d").to_string();
-    let max_date = latest_selectable_date().format("%Y-%m-%d").to_string();
-
-    let on_start_change = {
-        let state = state.clone();
-        move |ev| {
-            let raw = event_target_value(&ev);
-            if let Ok(date) = NaiveDate::parse_from_str(&raw, "%Y-%m-%d") {
-                if date > latest_selectable_date() {
-                    state
-                        .banner
-                        .set(Some(Banner::warn("เลือกช่วงวันที่ได้ถึงวันที่ก่อนหน้าวันที่ปัจจุบันเท่านั้น")));
-                    return;
-                }
-                state.start_date.set(date);
-                state.clear_requisition();
-                if date > state.end_date.get_untracked() {
-                    state
-                        .banner
-                        .set(Some(Banner::warn("วันที่เริ่มต้องไม่หลังวันที่สิ้นสุด")));
-                } else {
-                    state.banner.set(None);
-                }
-            }
-        }
-    };
-    let on_end_change = {
-        let state = state.clone();
-        move |ev| {
-            let raw = event_target_value(&ev);
-            if let Ok(date) = NaiveDate::parse_from_str(&raw, "%Y-%m-%d") {
-                if date > latest_selectable_date() {
-                    state
-                        .banner
-                        .set(Some(Banner::warn("เลือกช่วงวันที่ได้ถึงวันที่ก่อนหน้าวันที่ปัจจุบันเท่านั้น")));
-                    return;
-                }
-                state.end_date.set(date);
-                state.clear_requisition();
-                if date < state.start_date.get_untracked() {
-                    state
-                        .banner
-                        .set(Some(Banner::warn("วันที่สิ้นสุดต้องไม่ก่อนวันที่เริ่ม")));
-                } else {
-                    state.banner.set(None);
-                }
-            }
-        }
-    };
-
     let on_fetch = {
         let state = state.clone();
         move |_| state.fetch_usage_action()
@@ -87,104 +25,38 @@ pub fn CommandBar(state: AppState) -> impl IntoView {
             state.confirm_open.set(true);
         }
     };
-    let on_print = {
+    let on_save_draft = {
+        let state = state.clone();
+        move |_| state.save_draft_action()
+    };
+    let on_close_draft = {
+        let state = state.clone();
+        move |_| state.close_draft_action()
+    };
+    let on_print_current = {
+        let state = state.clone();
+        move |_| state.finalize_action(true)
+    };
+    let on_new_requisition = {
         let state = state.clone();
         move |_| {
-            if state.current_record.get_untracked().is_some() {
-                fire_print();
-                return;
-            }
-            if !state.print_snapshot_matches() {
-                state.invalidate_confirmation();
-                state
-                    .banner
-                    .set(Some(Banner::warn("ข้อมูลเปลี่ยนแล้ว กรุณายืนยันข้อมูลเบิกใหม่ก่อนพิมพ์")));
-                return;
-            }
-            let (Some(period), Some(rows), Some(settings)) = (
-                state.period(),
-                state.rows.get_untracked(),
-                state.settings.get_untracked(),
-            ) else {
-                return;
-            };
-            let report = settings.report;
-            state.loading.set(true);
-            state.banner.set(None);
-            let state = state.clone();
-            leptos::task::spawn_local(async move {
-                match api::save_and_lock_requisition(&period, &rows, &report).await {
-                    Ok(record) => {
-                        state.load_history_action();
-                        let still_same = state.session.get_untracked().is_some()
-                            && state.period() == Some(period);
-                        if !still_same {
-                            state.loading.set(false);
-                            return;
-                        }
-                        state.rows.set(Some(record.rows.clone()));
-                        state.current_record.set(Some(record.clone()));
-                        state.confirmed.set(Some(ConfirmedRequisition {
-                            rows: record.rows.clone(),
-                            period,
-                            report: record.report.clone(),
-                            approvals: record.approvals.clone(),
-                            confirmed_at: Local::now().naive_local(),
-                        }));
-                        state.set_info_banner(format!(
-                            "บันทึกและล็อกช่วงวันที่เบิกแล้ว ใบเบิกเลขที่ {}",
-                            record.document_no
-                        ));
-                        state.loading.set(false);
-                        let _ = set_timeout_with_handle(fire_print, PRINT_DELAY);
-                    }
-                    Err(err) => {
-                        state.loading.set(false);
-                        if err.kind == ApiErrorKind::Locked {
-                            state.confirmed.set(None);
-                            state.current_record.set(None);
-                            state.banner.set(Some(Banner::warn(err.message.clone())));
-                        } else {
-                            state.banner.set(Some(Banner::error(err.message)));
-                        }
-                    }
-                }
-            });
+            state.clear_requisition();
+            state.banner.set(Some(crate::state::Banner::info(
+                "พร้อมสร้างใบเบิกใหม่ เลือกช่วงวันที่แล้วกด \"ดึงข้อมูลการใช้ยา\"",
+            )));
         }
     };
-
     view! {
         <div class="command-bar">
             <div class="command-bar__main">
                 <div class="command-bar__run">
-                    <label class="run-field">
-                        <span class="run-field__label">"วันที่เริ่ม"</span>
-                        <input
-                            class="text-input text-input--compact run-field__input"
-                            type="date"
-                            max=max_date.clone()
-                            prop:value=start_value
-                            disabled=move || state.loading.get()
-                            on:change=on_start_change
-                        />
-                    </label>
-                    <label class="run-field">
-                        <span class="run-field__label">"วันที่สิ้นสุด"</span>
-                        <input
-                            class="text-input text-input--compact run-field__input"
-                            type="date"
-                            max=max_date
-                            prop:value=end_value
-                            disabled=move || state.loading.get()
-                            on:change=on_end_change
-                        />
-                    </label>
+                    <DateRangePicker state=state.clone() />
                     <button
                         class={let class_state = state.clone(); move || {
                             if class_state.rows.get().is_none() {
-                                "button-primary"
+                                "button-primary run-fetch"
                             } else {
-                                "button-secondary"
+                                "button-secondary run-fetch"
                             }
                         }}
                         disabled={let fetch_state = state.clone(); move || {
@@ -207,72 +79,175 @@ pub fn CommandBar(state: AppState) -> impl IntoView {
 
                 <div class="command-bar__actions">
                     <div class="command-bar__buttons">
-                        <button
-                            class="button-secondary"
-                            disabled={let add_state = state.clone(); move || {
-                                add_state.rows.get().is_none()
-                                    || add_state.loading.get()
-                                    || add_state.current_record.get().is_some()
-                            }}
-                            on:click=on_open_add
-                        >
-                            <IconPlus class="icon" />
-                            "เพิ่มรายการยา"
-                        </button>
-                        {let confirm_state = state.clone(); move || {
-                            confirm_state.rows.get()?;
-                            if let Some(confirmed) = confirm_state.confirmed.get() {
-                                Some(
-                                    view! {
-                                        <span class="confirm-chip" title="ยืนยันข้อมูลเบิกแล้ว">
-                                            <IconCheck class="icon" />
-                                            "ยืนยันแล้ว "
-                                            {confirmed.confirmed_at.format("%H:%M").to_string()}
-                                        </span>
-                                    }
-                                        .into_any(),
-                                )
-                            } else {
-                                let has_rows = confirm_state
-                                    .rows
-                                    .get()
-                                    .is_some_and(|rows: Vec<ReportRow>| !rows.is_empty());
-                                let busy = confirm_state.loading.get();
-                                Some(
+                        {move || {
+                            let loading = state.loading.get();
+                            let rows = state.rows.get();
+                            let finalized = state.current_record.get().is_some();
+                            if finalized {
+                                return Some(
                                     view! {
                                         <button
-                                            class="button-accent"
-                                            disabled=!has_rows || busy
-                                            on:click=on_open_confirm
+                                            class="button-secondary"
+                                            disabled=loading
+                                            on:click=on_new_requisition
                                         >
-                                            <IconCheck class="icon" />
-                                            "ยืนยันข้อมูลเบิก"
+                                            <IconPlus class="icon" />
+                                            "เริ่มใบเบิกใหม่"
+                                        </button>
+                                        <button
+                                            class="button-primary"
+                                            disabled=loading
+                                            title="พิมพ์ใบเบิกที่บันทึกแล้วทั้ง 2 ฟอร์มอีกครั้ง"
+                                            on:click=on_print_current
+                                        >
+                                            <IconPrinter class="icon" />
+                                            "พิมพ์ซ้ำ"
                                         </button>
                                     }
                                         .into_any(),
-                                )
+                                );
                             }
-                        }}
-                        <button
-                            class="button-primary"
-                            disabled={let print_state = state.clone(); move || {
-                                print_state.confirmed.get().is_none() || print_state.loading.get()
-                            }}
-                            title="ต้องยืนยันก่อนพิมพ์ ระบบจะพิมพ์ 2 ฟอร์ม และล็อกช่วงวันที่ถาวร"
-                            on:click=on_print
-                        >
-                            <IconPrinter class="icon" />
-                            {let print_label_state = state.clone(); move || {
-                                if print_label_state.current_record.get().is_some() {
-                                    "พิมพ์ซ้ำ"
-                                } else {
-                                    "พิมพ์และล็อกช่วงวันที่"
+                            let rows = rows?;
+                            let has_rows = !rows.is_empty();
+                            Some(
+                                view! {
+                                    <button
+                                        class="button-secondary"
+                                        disabled=loading || finalized
+                                        on:click=on_open_add
+                                    >
+                                        <IconPlus class="icon" />
+                                        "เพิ่มรายการยา"
+                                    </button>
+                                    <button
+                                        class="button-secondary button-save-draft"
+                                        disabled=loading || !has_rows
+                                        title="บันทึกไว้แก้ไขต่อภายหลัง ยังไม่ล็อกช่วงวันที่"
+                                        on:click=on_save_draft
+                                    >
+                                        <IconSave class="icon" />
+                                        {move || {
+                                            if state.active_draft_id.get().is_some() {
+                                                "อัปเดตฉบับร่าง"
+                                            } else {
+                                                "บันทึกฉบับร่าง"
+                                            }
+                                        }}
+                                    </button>
+                                    <button
+                                        class="button-primary"
+                                        disabled=loading || !has_rows
+                                        title="ตรวจสอบแล้วบันทึก/พิมพ์ใบเบิก ระบบจะล็อกช่วงวันที่"
+                                        on:click=on_open_confirm
+                                    >
+                                        <IconPrinter class="icon" />
+                                        "พิมพ์และล็อกช่วงวันที่"
+                                    </button>
                                 }
-                            }}
-                        </button>
+                                    .into_any(),
+                            )
+                        }}
                     </div>
                 </div>
             </div>
+
+            {move || {
+                let status = state.period_status();
+                let rows = state.rows.get();
+                let active_draft = state.active_draft();
+                let has_stats = rows.is_some();
+
+                let status_pill = match &status {
+                    PeriodStatus::Locked(conflicts) => {
+                        let documents = conflicts
+                            .iter()
+                            .map(|record| record.document_no.clone())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        let history_state = state;
+                        Some(
+                            view! {
+                                <span class="period-pill period-pill--locked">
+                                    <IconLock class="icon" />
+                                    {format!("ช่วงนี้มีใบเบิกแล้ว ({documents})")}
+                                </span>
+                                <button
+                                    type="button"
+                                    class="period-pill__link"
+                                    on:click=move |_| {
+                                        history_state.open_library_action(crate::state::LibraryTab::History)
+                                    }
+                                >
+                                    "ดูประวัติ"
+                                </button>
+                            }
+                                .into_any(),
+                        )
+                    }
+                    PeriodStatus::Available | PeriodStatus::Invalid => None,
+                };
+
+                if status_pill.is_none() && active_draft.is_none() && !has_stats {
+                    return None;
+                }
+
+                let draft_chip = active_draft.map(|draft| {
+                    view! {
+                        <span class="draft-chip" title="กำลังแก้ไขฉบับร่างที่บันทึกไว้">
+                            <IconSave class="icon" />
+                            <span>
+                                "ฉบับร่าง · บันทึกเมื่อ "
+                                {format_thai_datetime_short(draft.saved_at)}
+                            </span>
+                            <button
+                                type="button"
+                                class="draft-chip__close"
+                                title="ออกจากฉบับร่าง (ฉบับร่างยังเก็บไว้ในคลัง)"
+                                aria-label="ออกจากฉบับร่าง"
+                                disabled=move || state.loading.get()
+                                on:click=on_close_draft
+                            >
+                                <IconX class="icon" />
+                            </button>
+                        </span>
+                    }
+                });
+
+                let stats = rows.map(|rows: Vec<ReportRow>| {
+                    let count = rows.len();
+                    let total: f64 = rows.iter().map(|row| row.requested).sum();
+                    let adjusted = rows.iter().filter(|row| row.has_adjustment()).count();
+                    view! {
+                        <div class="stat-strip command-bar__stats">
+                            <div class="stat">
+                                <span class="stat__label">"รายการยา"</span>
+                                <span class="stat__value">{count}</span>
+                            </div>
+                            <div class="stat">
+                                <span class="stat__label">"หน่วยเบิกรวม"</span>
+                                <span class="stat__value">{format_qty(total)}</span>
+                            </div>
+                            <div class="stat">
+                                <span class="stat__label">"ขอเพิ่ม/แก้ไข"</span>
+                                <span class="stat__value">{adjusted}</span>
+                            </div>
+                        </div>
+                    }
+                });
+
+                Some(
+                    view! {
+                        <div class="command-bar__meta">
+                            <div class="command-bar__meta-left">
+                                {status_pill}
+                                {draft_chip}
+                            </div>
+                            {stats}
+                        </div>
+                    }
+                        .into_any(),
+                )
+            }}
         </div>
     }
 }

@@ -1,4 +1,4 @@
-use snap_herb_models::{RequisitionPeriod, RequisitionRecord};
+use snap_herb_models::{DeletedRequisition, RequisitionPeriod, RequisitionRecord};
 
 pub fn existing_conflicts(
     records: &[RequisitionRecord],
@@ -10,6 +10,22 @@ pub fn existing_conflicts(
         .cloned()
         .collect();
     conflicts.sort_by_key(|record| record.printed_at);
+    conflicts
+}
+
+/// Overlapping periods that were requisitioned in the past and later deleted.
+///
+/// These records no longer lock the period, but are kept as an audit trail.
+pub fn archived_conflicts(
+    deleted: &[DeletedRequisition],
+    period: RequisitionPeriod,
+) -> Vec<DeletedRequisition> {
+    let mut conflicts: Vec<DeletedRequisition> = deleted
+        .iter()
+        .filter(|entry| entry.record.period.overlaps(&period))
+        .cloned()
+        .collect();
+    conflicts.sort_by_key(|entry| entry.deleted_at);
     conflicts
 }
 
@@ -64,5 +80,27 @@ mod tests {
         let period = RequisitionPeriod::new(date(2026, 10, 1), date(2026, 10, 31)).expect("period");
         let records = vec![record("a", date(2026, 10, 20), date(2026, 11, 2))];
         assert_eq!(existing_conflicts(&records, period).len(), 1);
+    }
+
+    #[test]
+    fn archived_conflicts_only_match_overlapping_deleted_records() {
+        let period = RequisitionPeriod::new(date(2026, 10, 1), date(2026, 10, 31)).expect("period");
+        let deleted = vec![
+            DeletedRequisition {
+                record: record("old", date(2026, 9, 1), date(2026, 9, 30)),
+                deleted_at: date(2026, 10, 5).and_hms_opt(8, 0, 0).expect("datetime"),
+                deleted_by: "เจ้าหน้าที่".into(),
+                delete_reason: String::new(),
+            },
+            DeletedRequisition {
+                record: record("hit", date(2026, 10, 15), date(2026, 10, 20)),
+                deleted_at: date(2026, 10, 6).and_hms_opt(8, 0, 0).expect("datetime"),
+                deleted_by: "เจ้าหน้าที่".into(),
+                delete_reason: "ผิดช่วง".into(),
+            },
+        ];
+        let conflicts = archived_conflicts(&deleted, period);
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(conflicts[0].record.id, "hit");
     }
 }

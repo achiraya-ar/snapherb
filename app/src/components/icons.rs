@@ -262,3 +262,38 @@ icon!(
     <rect x="7" y="14" width="10" height="7" rx="1.2" />
     <path d="m9.5 17.5 2 2 3.5-4" />
 );
+
+icon!(
+    /// Chevron left - previous month.
+    IconChevronLeft,
+    <path d="m15 18-6-6 6-6" />
+);
+
+icon!(
+    /// Chevron right - next month.
+    IconChevronRight,
+    <path d="m9 18 6-6-6-6" />
+);
+
+icon!(
+    /// Save - store a draft.
+    IconSave,
+    <path d="M5 4h11l3 3v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4Z" />
+    <path d="M8 4v5h7V4" />
+    <rect x="8" y="13" width="8" height="5" rx="1" />
+);
+
+icon!(
+    /// Archive - deleted requisitions audit trail.
+    IconArchive,
+    <rect x="3" y="4" width="18" height="4" rx="1.5" />
+    <path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8" />
+    <path d="M10 12h4" />
+);
+
+icon!(
+    /// Folder open - open a saved draft.
+    IconFolderOpen,
+    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v1" />
+    <path d="M3 9h18l-2 9a2 2 0 0 1-2 1.6H5.5A2 2 0 0 1 3.5 18L3 9Z" />
+);

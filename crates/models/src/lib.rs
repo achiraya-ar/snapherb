@@ -1,16 +1,20 @@
 mod approval;
+mod archive;
 mod auth;
 mod catalog;
 mod doctor;
+mod draft;
 mod period;
 mod report;
 mod settings;
 mod thai;
 
 pub use approval::ApprovalSettings;
+pub use archive::DeletedRequisition;
 pub use auth::{ConnectionSummary, OfficerAccount, SessionUser};
 pub use catalog::{DrugItem, HerbCatalog, HerbDrug};
 pub use doctor::DoctorRef;
+pub use draft::RequisitionDraft;
 pub use period::{PeriodError, RequisitionPeriod};
 pub use report::{PeriodContext, ReportMeta, ReportRow, RequisitionRecord, UsageRow};
 pub use settings::AppSettings;

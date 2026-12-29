@@ -80,6 +80,29 @@ pub fn add_configured_drug(
     Ok(())
 }
 
+/// Keeps rows that were added manually (not fetched from HOSxP) when a fresh
+/// report is fetched for a new date range of an edited draft.
+///
+/// A manual row for a drug that also appears in the fresh report keeps the
+/// manual requested quantity and reason, while taking the new usage figure.
+/// Manual-only rows are inserted untouched in catalog order.
+pub fn merge_manual_rows(
+    catalog: &HerbCatalog,
+    mut fetched: Vec<ReportRow>,
+    manual: &[ReportRow],
+) -> Vec<ReportRow> {
+    for manual_row in manual.iter().filter(|row| row.added) {
+        if let Some(existing) = fetched.iter_mut().find(|row| row.icode == manual_row.icode) {
+            existing.requested = manual_row.requested;
+            existing.reason = manual_row.reason.clone();
+            existing.added = true;
+        } else {
+            insert_in_catalog_order(catalog, &mut fetched, manual_row.clone());
+        }
+    }
+    fetched
+}
+
 pub fn adjust_requested(
     rows: &mut [ReportRow],
     icode: &str,
@@ -253,6 +276,60 @@ mod tests {
         let mut rows = Vec::new();
         add_configured_drug(&catalog, &mut rows, "1001", 2.4, "สำรอง").expect("added");
         assert_eq!(rows[0].requested, 2.0);
+    }
+
+    fn manual_row(icode: &str, requested: f64, reason: &str) -> ReportRow {
+        let catalog = catalog();
+        let mut row = build_report(&catalog, &[usage(icode, 100.0)])
+            .into_iter()
+            .next()
+            .expect("row from catalog");
+        row.usage = 0.0;
+        row.requested = requested;
+        row.added = true;
+        row.reason = reason.to_string();
+        row
+    }
+
+    #[test]
+    fn merge_manual_rows_keeps_manual_only_rows_in_catalog_order() {
+        let catalog = catalog();
+        let fetched = build_report(&catalog, &[usage("1002", 150.0)]);
+        let manual = manual_row("1001", 2.0, "สำรอง");
+        let merged = merge_manual_rows(&catalog, fetched, std::slice::from_ref(&manual));
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].icode, "1001");
+        assert!(merged[0].added);
+        assert_eq!(merged[0].usage, 0.0);
+        assert_eq!(merged[0].requested, 2.0);
+        assert_eq!(merged[0].reason, "สำรอง");
+        assert_eq!(merged[1].icode, "1002");
+        assert_eq!(merged[1].requested, 2.0);
+        assert!(!merged[1].added);
+    }
+
+    #[test]
+    fn merge_manual_rows_combines_same_drug_with_fetched_usage() {
+        let catalog = catalog();
+        let fetched = build_report(&catalog, &[usage("1001", 150.0)]);
+        let manual = manual_row("1001", 5.0, "ขอเพิ่มตามคำขอแพทย์");
+        let merged = merge_manual_rows(&catalog, fetched, std::slice::from_ref(&manual));
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].icode, "1001");
+        assert_eq!(merged[0].usage, 150.0);
+        assert_eq!(merged[0].requested, 5.0);
+        assert!(merged[0].added);
+        assert_eq!(merged[0].reason, "ขอเพิ่มตามคำขอแพทย์");
+    }
+
+    #[test]
+    fn merge_manual_rows_ignores_rows_that_came_from_fetching() {
+        let catalog = catalog();
+        let fetched = build_report(&catalog, &[usage("1002", 150.0)]);
+        let stale = build_report(&catalog, &[usage("1001", 130.0)]);
+        let merged = merge_manual_rows(&catalog, fetched, &stale);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].icode, "1002");
     }
 
     #[test]

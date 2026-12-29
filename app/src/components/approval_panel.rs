@@ -50,7 +50,6 @@ pub fn ApprovalPanel(state: AppState) -> impl IntoView {
                                 settings.approvals = approvals;
                             }
                         });
-                        state.invalidate_confirmation();
                         status.set(Some(StatusMessage::ok("บันทึกผู้ลงนามแล้ว")));
                     }
                     Err(err) => status.set(Some(StatusMessage::error(err.message))),

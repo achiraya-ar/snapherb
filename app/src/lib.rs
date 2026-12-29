@@ -1,4 +1,5 @@
 pub mod api;
+pub mod calendar;
 pub mod components;
 pub mod settings_io;
 pub mod state;
@@ -13,7 +14,7 @@ use snap_herb_models::{AppSettings, RequisitionRecord};
 use components::command_bar::CommandBar;
 use components::document_sheet::{DocumentSheet, SheetBanner, SheetData};
 use components::empty_state::{CatalogEmpty, DoctorsEmpty, NoDataHint};
-use components::history_modal::{HistoryModal, ReprintBar};
+use components::history_modal::{LibraryModal, ReprintBar};
 use components::login_screen::{LoginScreen, StartupSplash};
 use components::official_sheet::OfficialSheet;
 use components::requisition_dialogs::RequisitionDialogs;
@@ -116,7 +117,7 @@ fn App() -> impl IntoView {
                 }
             }}
             <SettingsModal state=state.clone() />
-            <HistoryModal state=state.clone() />
+            <LibraryModal state=state.clone() />
             <RequisitionDialogs state=state.clone() />
         </div>
     }

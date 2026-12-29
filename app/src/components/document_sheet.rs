@@ -348,15 +348,17 @@ pub fn SheetBanner(state: AppState) -> impl IntoView {
                     };
                     let close_state = banner_state.clone();
                     view! {
-                        <div class=class role="status">
-                            <span class="banner__text">{banner.message}</span>
-                            <button
-                                class="banner__close"
-                                aria-label="ปิด"
-                                on:click=move |_| close_state.banner.set(None)
-                            >
-                                <IconX class="icon" />
-                            </button>
+                        <div class="toast-stack">
+                            <div class=class role="status">
+                                <span class="banner__text">{banner.message}</span>
+                                <button
+                                    class="banner__close"
+                                    aria-label="ปิด"
+                                    on:click=move |_| close_state.banner.set(None)
+                                >
+                                    <IconX class="icon" />
+                                </button>
+                            </div>
                         </div>
                     }
                 })

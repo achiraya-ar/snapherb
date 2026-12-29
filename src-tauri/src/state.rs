@@ -3,10 +3,11 @@ use std::sync::Arc;
 use serde::Serialize;
 use snap_herb_hosxp_connector::MySqlPool;
 use snap_herb_hosxp_connector::config::CONFIG_FILE_NAME;
-use snap_herb_models::{RequisitionRecord, SessionUser};
+use snap_herb_models::{RequisitionDraft, SessionUser};
 use tokio::sync::Mutex;
 
-use crate::requisitions::REQUISITIONS_FILE_NAME;
+use crate::drafts::DRAFTS_FILE_NAME;
+use crate::requisitions::{REQUISITIONS_FILE_NAME, RequisitionStore};
 use crate::settings::{AppSettings, SETTINGS_FILE_NAME};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -23,14 +24,16 @@ pub struct AppState {
     pub health: Arc<Mutex<ConnectionHealth>>,
     pub settings: Arc<Mutex<AppSettings>>,
     pub session: Arc<Mutex<Option<SessionUser>>>,
-    pub requisitions: Arc<Mutex<Vec<RequisitionRecord>>>,
+    pub requisitions: Arc<Mutex<RequisitionStore>>,
+    pub drafts: Arc<Mutex<Vec<RequisitionDraft>>>,
 }
 
 impl AppState {
     pub fn new(
         config_dir: std::path::PathBuf,
         settings: AppSettings,
-        requisitions: Vec<RequisitionRecord>,
+        requisitions: RequisitionStore,
+        drafts: Vec<RequisitionDraft>,
     ) -> Self {
         Self {
             config_dir,
@@ -39,6 +42,7 @@ impl AppState {
             settings: Arc::new(Mutex::new(settings)),
             session: Arc::new(Mutex::new(None)),
             requisitions: Arc::new(Mutex::new(requisitions)),
+            drafts: Arc::new(Mutex::new(drafts)),
         }
     }
 
@@ -52,5 +56,9 @@ impl AppState {
 
     pub fn requisitions_path(&self) -> std::path::PathBuf {
         self.config_dir.join(REQUISITIONS_FILE_NAME)
+    }
+
+    pub fn drafts_path(&self) -> std::path::PathBuf {
+        self.config_dir.join(DRAFTS_FILE_NAME)
     }
 }

@@ -38,7 +38,6 @@ pub fn ReportPanel(state: AppState) -> impl IntoView {
                                 settings.report = report;
                             }
                         });
-                        state.invalidate_confirmation();
                         status.set(Some(StatusMessage::ok("บันทึกหัวใบเบิกแล้ว")));
                     }
                     Err(err) => status.set(Some(StatusMessage::error(err.message))),

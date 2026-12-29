@@ -3,8 +3,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use leptos::prelude::*;
 
 use crate::api;
-use crate::components::icons::{IconHistory, IconLogOut, IconUser};
-use crate::state::AppState;
+use crate::components::icons::{IconHistory, IconLogOut, IconSave, IconUser};
+use crate::state::{AppState, LibraryTab};
 
 const MASTER_LOGO: &str = include_str!("../../../logo.svg");
 
@@ -19,7 +19,11 @@ pub fn TopBar(state: AppState) -> impl IntoView {
     };
     let open_history = {
         let state = state.clone();
-        move |_| state.open_history_action()
+        move |_| state.open_library_action(LibraryTab::History)
+    };
+    let open_drafts = {
+        let state = state.clone();
+        move |_| state.open_library_action(LibraryTab::Drafts)
     };
     let logout = {
         let state = state.clone();
@@ -82,16 +86,35 @@ pub fn TopBar(state: AppState) -> impl IntoView {
                         })
                 }}
                 <button
-                    class="button-ghost"
-                    title="ประวัติการเบิก"
+                    class="button-ghost top-bar__action"
+                    title="ฉบับร่างที่บันทึกไว้"
+                    disabled=move || state.loading.get()
+                    on:click=open_drafts
+                >
+                    <IconSave class="icon" />
+                    "ฉบับร่าง"
+                    {let drafts_state = state.clone(); move || {
+                        let count = drafts_state.drafts.get().len();
+                        (count > 0)
+                            .then(|| view! { <span class="top-bar__count">{count}</span> })
+                    }}
+                </button>
+                <button
+                    class="button-ghost top-bar__action"
+                    title="ประวัติการเบิกและประวัติที่ถูกลบ"
                     disabled=move || state.loading.get()
                     on:click=open_history
                 >
                     <IconHistory class="icon" />
                     "ประวัติการเบิก"
+                    {let history_state = state.clone(); move || {
+                        let count = history_state.history.get().len();
+                        (count > 0)
+                            .then(|| view! { <span class="top-bar__count top-bar__count--muted">{count}</span> })
+                    }}
                 </button>
                 <button
-                    class="button-ghost"
+                    class="button-ghost top-bar__action"
                     title="ออกจากระบบ"
                     disabled=move || state.loading.get()
                     on:click=logout

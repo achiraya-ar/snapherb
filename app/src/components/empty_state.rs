@@ -56,8 +56,13 @@ pub fn DoctorsEmpty(state: AppState) -> impl IntoView {
 #[component]
 pub fn NoDataHint(state: AppState) -> impl IntoView {
     let loading = state.loading;
+    let drafts_count = move || state.drafts.get().len();
+    let open_drafts = {
+        let state = state.clone();
+        move |_| state.open_library_action(crate::state::LibraryTab::Drafts)
+    };
     view! {
-        <div class="empty-card empty-card--quiet">
+        <div class="empty-card empty-card--quiet empty-card--guide">
             <span class="empty-card__icon">
                 <IconClipboardList class="icon icon--large" />
             </span>
@@ -71,10 +76,31 @@ pub fn NoDataHint(state: AppState) -> impl IntoView {
                     if loading.get() {
                         "กำลังอ่านยอดใช้ยาสมุนไพรตามแพทย์และช่วงวันที่ที่เลือก"
                     } else {
-                        "เลือกช่วงวันที่ด้านบน แล้วกด \"ดึงข้อมูลการใช้ยา\" เพื่อเริ่มสร้างใบเบิก"
+                        "เลือกช่วงวันที่จากปฏิทินด้านบน แล้วกด \"ดึงข้อมูลการใช้ยา\" เพื่อเริ่มสร้างใบเบิก"
                     }
                 }}
             </p>
+            <ul class="guide-legend" aria-label="ความหมายของสีในปฏิทิน">
+                <li class="guide-legend__item">
+                    <span class="calendar-legend__swatch calendar-legend__swatch--available"></span>
+                    "สีเขียวอ่อน = วันที่ยังเลือกเบิกได้"
+                </li>
+                <li class="guide-legend__item">
+                    <span class="calendar-legend__swatch calendar-legend__swatch--locked"></span>
+                    "สีเหลือง = มีประวัติเบิกแล้ว (ถูกล็อก)"
+                </li>
+            </ul>
+            {move || {
+                let count = drafts_count();
+                (count > 0)
+                    .then(|| {
+                        view! {
+                            <button class="button-secondary" on:click=open_drafts.clone()>
+                                {format!("เปิดฉบับร่างที่บันทึกไว้ ({count})")}
+                            </button>
+                        }
+                    })
+            }}
         </div>
     }
 }

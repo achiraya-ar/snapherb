@@ -3,6 +3,7 @@ use snap_herb_core::RepositoryError;
 use snap_herb_hosxp_connector::Error as ConnectorError;
 use snap_herb_hosxp_connector::config::ConfigError;
 
+use crate::drafts::DraftsError;
 use crate::requisitions::RequisitionsError;
 use crate::settings::SettingsError;
 
@@ -132,6 +133,12 @@ impl From<SettingsError> for CommandError {
 
 impl From<RequisitionsError> for CommandError {
     fn from(err: RequisitionsError) -> Self {
+        Self::storage(err.to_string())
+    }
+}
+
+impl From<DraftsError> for CommandError {
+    fn from(err: DraftsError) -> Self {
         Self::storage(err.to_string())
     }
 }

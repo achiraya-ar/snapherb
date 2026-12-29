@@ -4,19 +4,22 @@ use std::time::{Duration, Instant};
 use chrono::Local;
 use secrecy::{ExposeSecret, SecretBox, SecretString};
 use serde::{Deserialize, Serialize};
-use snap_herb_core::{HosxRepository, RepositoryError, existing_conflicts, verify_password};
+use snap_herb_core::{
+    HosxRepository, RepositoryError, archived_conflicts, existing_conflicts, verify_password,
+};
 use snap_herb_hosxp_connector::config::{HosxConfig, load_vault};
 use snap_herb_hosxp_connector::{ConnectorRepository, MySqlPool, connect as connect_hosxp};
 use snap_herb_models::{
-    AppSettings, ApprovalSettings, ConnectionSummary, DoctorRef, DrugItem, HerbCatalog,
-    PeriodContext, ReportMeta, ReportRow, RequisitionPeriod, RequisitionRecord, SessionUser,
-    UsageRow,
+    AppSettings, ApprovalSettings, ConnectionSummary, DeletedRequisition, DoctorRef, DrugItem,
+    HerbCatalog, PeriodContext, ReportMeta, ReportRow, RequisitionDraft, RequisitionPeriod,
+    RequisitionRecord, SessionUser, UsageRow,
 };
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
 
+use crate::drafts::{self, DraftUpsertError};
 use crate::error::CommandError;
-use crate::requisitions::{self, build_record};
+use crate::requisitions::{self, RequisitionStore, build_record};
 use crate::settings::{self, AppSettings as Settings};
 use crate::state::{AppState, ConnectionHealth};
 
@@ -458,9 +461,10 @@ pub async fn period_context(
 ) -> Result<PeriodContext, CommandError> {
     require_session(&state).await?;
     validate_period(&period)?;
-    let records = state.requisitions.lock().await;
+    let store = state.requisitions.lock().await;
     Ok(PeriodContext {
-        conflicts: existing_conflicts(&records, period),
+        conflicts: existing_conflicts(&store.records, period),
+        previously_deleted: archived_conflicts(&store.deleted, period),
     })
 }
 
@@ -469,9 +473,118 @@ pub async fn list_requisitions(
     state: State<'_, AppState>,
 ) -> Result<Vec<RequisitionRecord>, CommandError> {
     require_session(&state).await?;
-    let mut records = state.requisitions.lock().await.clone();
+    let mut records = state.requisitions.lock().await.records.clone();
     records.sort_by_key(|record| std::cmp::Reverse(record.printed_at));
     Ok(records)
+}
+
+#[tauri::command]
+pub async fn list_deleted_requisitions(
+    state: State<'_, AppState>,
+) -> Result<Vec<DeletedRequisition>, CommandError> {
+    require_session(&state).await?;
+    let mut deleted = state.requisitions.lock().await.deleted.clone();
+    deleted.sort_by_key(|entry| std::cmp::Reverse(entry.deleted_at));
+    Ok(deleted)
+}
+
+#[tauri::command]
+pub async fn delete_requisition(
+    id: String,
+    reason: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<DeletedRequisition, CommandError> {
+    let user = require_session(&state).await?;
+    let mut guard = state.requisitions.lock().await;
+    let Some(index) = guard.records.iter().position(|record| record.id == id) else {
+        return Err(CommandError::validation("ไม่พบใบเบิกที่ต้องการลบ"));
+    };
+    let mut next = guard.clone();
+    let record = next.records.remove(index);
+    let entry = DeletedRequisition {
+        record,
+        deleted_at: Local::now().naive_local(),
+        deleted_by: user.display_name,
+        delete_reason: reason.unwrap_or_default().trim().to_string(),
+    };
+    next.deleted.push(entry.clone());
+    requisitions::save(&state.requisitions_path(), &next).await?;
+    *guard = next;
+    Ok(entry)
+}
+
+#[tauri::command]
+pub async fn list_drafts(
+    state: State<'_, AppState>,
+) -> Result<Vec<RequisitionDraft>, CommandError> {
+    require_session(&state).await?;
+    let mut drafts = state.drafts.lock().await.clone();
+    drafts.sort_by_key(|draft| std::cmp::Reverse(draft.saved_at));
+    Ok(drafts)
+}
+
+#[tauri::command]
+pub async fn save_draft(
+    period: RequisitionPeriod,
+    rows: Vec<ReportRow>,
+    draft_id: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<RequisitionDraft, CommandError> {
+    let user = require_session(&state).await?;
+    validate_period(&period)?;
+    let rows: Vec<ReportRow> = rows.into_iter().filter(|row| row.requested > 0.0).collect();
+    if rows.is_empty() {
+        return Err(CommandError::validation("ไม่มีรายการยาในใบเบิก"));
+    }
+    let settings = state.settings.lock().await.clone();
+    validate_rows(&settings.catalog, &rows)?;
+
+    let store_guard = state.requisitions.lock().await;
+    let conflicts = existing_conflicts(&store_guard.records, period);
+    if !conflicts.is_empty() {
+        let documents = conflicts
+            .iter()
+            .map(|record| record.document_no.clone())
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(CommandError::locked(format!(
+            "ช่วงวันที่นี้มีใบเบิกแล้ว (เลขที่ {documents}) จึงบันทึกฉบับร่างไม่ได้"
+        )));
+    }
+
+    let mut drafts_guard = state.drafts.lock().await;
+    let mut next = drafts_guard.clone();
+    let draft = drafts::upsert_draft(
+        &mut next,
+        draft_id.as_deref(),
+        period,
+        rows,
+        user.display_name,
+        Local::now().naive_local(),
+    )
+    .map_err(|err| match err {
+        DraftUpsertError::PeriodTaken => {
+            CommandError::validation("มีฉบับร่างของช่วงวันที่นี้อยู่แล้ว กรุณาเปิดฉบับร่างเดิมหรือลบฉบับร่างเดิมก่อน")
+        }
+    })?;
+    drafts::save(&state.drafts_path(), &next).await?;
+    *drafts_guard = next;
+    Ok(draft)
+}
+
+#[tauri::command]
+pub async fn delete_draft(id: String, state: State<'_, AppState>) -> Result<(), CommandError> {
+    require_session(&state).await?;
+    let mut guard = state.drafts.lock().await;
+    let mut next = guard.clone();
+    let before = next.len();
+    next.retain(|draft| draft.id != id);
+    if next.len() == before {
+        return Err(CommandError::validation("ไม่พบฉบับร่างที่ต้องการลบ"));
+    }
+    drafts::save(&state.drafts_path(), &next).await?;
+    *guard = next;
+    Ok(())
 }
 
 #[tauri::command]
@@ -479,6 +592,7 @@ pub async fn save_and_lock_requisition(
     period: RequisitionPeriod,
     rows: Vec<ReportRow>,
     report: ReportMeta,
+    draft_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<RequisitionRecord, CommandError> {
     let user = require_session(&state).await?;
@@ -491,8 +605,8 @@ pub async fn save_and_lock_requisition(
     let settings = state.settings.lock().await.clone();
     validate_rows(&settings.catalog, &rows)?;
 
-    let mut records = state.requisitions.lock().await;
-    let conflicts = existing_conflicts(&records, period);
+    let mut store_guard = state.requisitions.lock().await;
+    let conflicts = existing_conflicts(&store_guard.records, period);
     if !conflicts.is_empty() {
         let documents = conflicts
             .iter()
@@ -505,7 +619,7 @@ pub async fn save_and_lock_requisition(
     }
 
     let record = build_record(
-        &records,
+        &store_guard,
         period,
         rows,
         report,
@@ -513,10 +627,27 @@ pub async fn save_and_lock_requisition(
         user.display_name,
         Local::now().naive_local(),
     );
-    let mut next = records.clone();
-    next.push(record.clone());
+    let mut next: RequisitionStore = store_guard.clone();
+    next.records.push(record.clone());
     requisitions::save(&state.requisitions_path(), &next).await?;
-    *records = next;
+    *store_guard = next;
+    drop(store_guard);
+
+    // A finalized requisition replaces any draft for the same period (or the
+    // draft that was opened to build it).
+    let mut drafts_guard = state.drafts.lock().await;
+    let mut next_drafts = drafts_guard.clone();
+    let before = next_drafts.len();
+    next_drafts.retain(|draft| {
+        let is_active = draft_id.as_deref().is_some_and(|id| draft.id == id);
+        !(is_active || draft.period == period)
+    });
+    if next_drafts.len() != before {
+        if let Err(err) = drafts::save(&state.drafts_path(), &next_drafts).await {
+            crate::error::dev_log(&format!("draft cleanup after finalize failed: {err}"));
+        }
+        *drafts_guard = next_drafts;
+    }
     Ok(record)
 }
 
@@ -846,7 +977,12 @@ mod tests {
     #[tokio::test]
     async fn require_session_rejects_without_a_session() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let state = AppState::new(dir.path().to_path_buf(), AppSettings::default(), Vec::new());
+        let state = AppState::new(
+            dir.path().to_path_buf(),
+            AppSettings::default(),
+            RequisitionStore::default(),
+            Vec::new(),
+        );
         let error = require_session(&state).await.expect_err("must reject");
         assert_eq!(error.kind, crate::error::CommandErrorKind::Auth);
     }

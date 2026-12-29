@@ -5,8 +5,8 @@ use snap_herb_core::{RequisitionError, add_configured_drug, adjust_requested};
 use snap_herb_models::format_qty;
 use wasm_bindgen::JsCast;
 
-use crate::components::icons::{IconCheck, IconPlus, IconX};
-use crate::state::{AppState, Banner, PendingEdit};
+use crate::components::icons::{IconAlertTriangle, IconCheck, IconPlus, IconPrinter, IconX};
+use crate::state::{AppState, PendingEdit};
 
 fn requisition_error_th(err: &RequisitionError) -> String {
     match err {
@@ -87,31 +87,43 @@ fn ConfirmRequisitionDialog(state: AppState) -> impl IntoView {
         let state = state.clone();
         move |_| state.confirm_open.set(false)
     };
-    let confirm = {
+    let save_only = {
         let state = state.clone();
-        move |_| {
-            if state.confirm_requisition() {
-                state.confirm_open.set(false);
-            } else {
-                state.banner.set(Some(Banner::error("ยังไม่พร้อมยืนยันข้อมูลเบิก")));
-            }
-        }
+        move |_| state.finalize_action(false)
+    };
+    let save_print = {
+        let state = state.clone();
+        move |_| state.finalize_action(true)
     };
     let summary_state = state.clone();
-    let button_state = state.clone();
+    let busy = move || {
+        summary_state.loading.get() || summary_state.rows.get().is_none_or(|rows| rows.is_empty())
+    };
     let stop_propagation = move |ev: web_sys::MouseEvent| ev.stop_propagation();
 
     view! {
         <div class="modal-backdrop" on:click=close>
             <div
-                class="dialog"
+                class="dialog dialog--confirm"
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby="confirm-title"
                 on:click=stop_propagation
             >
                 <header class="dialog__header">
-                    <h2 class="dialog__title" id="confirm-title">"ยืนยันข้อมูลก่อนพิมพ์"</h2>
+                    <div class="dialog__title-group">
+                        <span class="dialog__title-icon">
+                            <IconPrinter class="icon" />
+                        </span>
+                        <div>
+                            <h2 class="dialog__title" id="confirm-title">
+                                "ตรวจสอบและบันทึกใบเบิก"
+                            </h2>
+                            <p class="dialog__subtitle">
+                                "ตรวจทานรายการ แล้วเลือกบันทึกพร้อมพิมพ์ หรือบันทึกเข้าระบบโดยไม่พิมพ์"
+                            </p>
+                        </div>
+                    </div>
                     <button class="button-icon-circular" aria-label="ปิด" on:click=close>
                         <IconX class="icon" />
                     </button>
@@ -120,7 +132,7 @@ fn ConfirmRequisitionDialog(state: AppState) -> impl IntoView {
                     {move || {
                         let Some(rows) = summary_state.rows.get() else {
                             return view! {
-                                <p class="dialog__note">"ยังไม่มีข้อมูลใบเบิกให้ยืนยัน"</p>
+                                <p class="dialog__note">"ยังไม่มีข้อมูลใบเบิกให้บันทึก"</p>
                             }
                                 .into_any();
                         };
@@ -130,6 +142,7 @@ fn ConfirmRequisitionDialog(state: AppState) -> impl IntoView {
                             .period()
                             .map(|period| period.thai_range())
                             .unwrap_or_default();
+                        let from_draft = summary_state.active_draft_id.get().is_some();
                         view! {
                             <div class="dialog__summary">
                                 <div class="dialog__summary-row">
@@ -137,44 +150,65 @@ fn ConfirmRequisitionDialog(state: AppState) -> impl IntoView {
                                     <strong>{period}</strong>
                                 </div>
                                 <div class="dialog__summary-row">
-                                    <span>"เอกสารที่จะพิมพ์"</span>
-                                    <strong>"2 ฟอร์ม (ระบบ + ทางการ)"</strong>
-                                </div>
-                                <div class="dialog__summary-row">
                                     <span>"รายการในใบเบิก"</span>
                                     <strong>{format!("{} รายการ", rows.len())}</strong>
                                 </div>
                                 <div class="dialog__summary-row">
                                     <span>"เบิกรวม (หน่วยเบิก)"</span>
-                                    <strong>{format_qty(total)}</strong>
+                                    <strong>{format!("{} หน่วย", format_qty(total))}</strong>
                                 </div>
                                 <div class="dialog__summary-row">
                                     <span>"ขอเพิ่ม/ขอแก้ไข"</span>
                                     <strong>{format!("{} รายการ", adjusted)}</strong>
                                 </div>
+                                <div class="dialog__summary-row">
+                                    <span>"ที่มา"</span>
+                                    <strong>
+                                        {if from_draft {
+                                            "ฉบับร่าง (จะถูกลบออกจากคลังเมื่อบันทึกสำเร็จ)"
+                                        } else {
+                                            "ใบเบิกใหม่"
+                                        }}
+                                    </strong>
+                                </div>
                             </div>
-                            <p class="dialog__note">
-                                "หลังยืนยัน ระบบจะพิมพ์ 2 ฟอร์ม: ใบเบิกจากระบบ และใบเบิกพัสดุ (ทางการ) จากนั้นจะล็อกช่วงวันที่นี้ถาวร ไม่สามารถแก้ไขหรือเบิกซ้ำได้"
-                            </p>
+                            <div class="dialog__warning">
+                                <IconAlertTriangle class="icon" />
+                                <div>
+                                    <strong>"บันทึกแล้วช่วงวันที่จะถูกล็อก"</strong>
+                                    <p>
+                                        "ระบบจะเก็บใบเบิกไว้ในประวัติ ดูหรือพิมพ์ซ้ำได้ภายหลัง หากต้องการเบิกช่วงวันเดิมใหม่ ต้องลบประวัติเดิมก่อน (ระบบยังเก็บหลักฐานว่าเคยเบิกช่วงวันที่นี้ไว้)"
+                                    </p>
+                                </div>
+                            </div>
                         }
                             .into_any()
                     }}
                 </div>
-                <footer class="dialog__footer">
-                    <button class="button-secondary" on:click=close>"ยกเลิก"</button>
-                    <button
-                        class="button-accent"
-                        disabled=move || {
-                            button_state
-                                .rows
-                                .get()
-                                .is_none_or(|rows| rows.is_empty())
-                        }
-                        on:click=confirm
-                    >
-                        <IconCheck class="icon" />
-                        "ยืนยันข้อมูลเบิก"
+                <footer class="dialog__footer dialog__footer--split">
+                    <button class="button-secondary" disabled=busy on:click=close>
+                        "ยกเลิก"
                     </button>
+                    <div class="dialog__footer-actions">
+                        <button
+                            class="button-secondary"
+                            disabled=busy
+                            title="บันทึกและล็อกช่วงวันที่โดยไม่พิมพ์"
+                            on:click=save_only
+                        >
+                            <IconCheck class="icon" />
+                            "บันทึกเข้าระบบ"
+                        </button>
+                        <button
+                            class="button-accent"
+                            disabled=busy
+                            title="บันทึก ล็อกช่วงวันที่ และพิมพ์ 2 ฟอร์ม"
+                            on:click=save_print
+                        >
+                            <IconPrinter class="icon" />
+                            "บันทึกและพิมพ์ 2 ฟอร์ม"
+                        </button>
+                    </div>
                 </footer>
             </div>
         </div>
@@ -279,7 +313,6 @@ fn AddDrugDialog(state: AppState) -> impl IntoView {
                 Ok(()) => {
                     state.add_drug_open.set(false);
                     state.rows.set(Some(rows));
-                    state.invalidate_confirmation();
                     state.set_info_banner(format!("เพิ่มรายการยา {} แล้ว", candidate.name));
                 }
                 Err(err) => error.set(Some(requisition_error_th(&err))),
@@ -522,7 +555,6 @@ fn AdjustRequestDialog(state: AppState, pending: PendingEdit) -> impl IntoView {
                     rows.retain(|row| row.requested > 0.0);
                     state.pending_edit.set(None);
                     state.rows.set(Some(rows));
-                    state.invalidate_confirmation();
                     state.set_info_banner(format!("บันทึกการแก้ไขจำนวนเบิก {} แล้ว", banner_name));
                 }
                 Err(err) => error.set(Some(requisition_error_th(&err))),

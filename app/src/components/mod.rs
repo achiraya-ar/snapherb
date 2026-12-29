@@ -2,6 +2,7 @@ pub mod approval_panel;
 pub mod catalog_panel;
 pub mod command_bar;
 pub mod connection_panel;
+pub mod date_range_picker;
 pub mod doctors_panel;
 pub mod document_sheet;
 pub mod empty_state;

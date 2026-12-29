@@ -2,7 +2,7 @@
 
 [package]
 name = "snap-herb-app"
-version = "1.26.1026"
+version = "1.26.1229"
 edition = "2024"
 license = "MIT"
 

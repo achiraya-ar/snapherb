@@ -1,6 +1,6 @@
 {
   "name": "snapherb",
-  "version": "1.26.1026",
+  "version": "1.26.1229",
   "private": true,
   "scripts": {
     "tauri": "cargo tauri",
